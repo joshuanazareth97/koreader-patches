@@ -1,0 +1,273 @@
+-- The Reading Room | KOReader user patch
+-- Targets Customisable Sleep Screen 2.5.0 and Reading Insights 9.3.1.
+-- Select Customisable Sleep Screen as the active sleep screen. Set the yearly
+-- goal in Reading Insights. Rename or remove this file to restore stock CSS.
+
+local userpatch = require("userpatch")
+local logger = require("logger")
+local Screen = require("device").screen
+local Network = require("ui/network/manager")
+local Blitbuffer = require("ffi/blitbuffer")
+local Geom = require("ui/geometry")
+local Font = require("ui/font")
+local Text = require("ui/widget/textwidget")
+local TextBox = require("ui/widget/textboxwidget")
+local Image = require("ui/widget/imagewidget")
+local Container = require("ui/widget/container/widgetcontainer")
+
+local BLACK, WHITE = Blitbuffer.COLOR_BLACK, Blitbuffer.COLOR_WHITE
+local SERIF = "NotoSerif-Regular.ttf"
+local ITALIC = "NotoSerif-Italic.ttf"
+local insights, goalSettings
+local installed = setmetatable({}, { __mode = "k" })
+
+local function upvalue(fn, name)
+    if type(fn) == "function" then
+        return userpatch.getUpValue(fn, name)
+    end
+end
+
+userpatch.registerPatchPluginFunc("readinginsights", function(plugin)
+    local view = upvalue(plugin.onShowReadingInsightsPopup, "Insights")
+    local popup = view and view.Popup
+    local sleep = upvalue(plugin._menuDeps, "SleepScreen")
+    insights = sleep and upvalue(sleep.show, "InsightsData")
+    goalSettings = popup and upvalue(popup.editReadingGoal, "VS")
+    if not insights or not goalSettings then
+        logger.warn("[Reading Room] Reading Insights internals changed")
+    end
+end)
+
+local function try(fn, ...)
+    if type(fn) ~= "function" then return end
+    local ok, value = pcall(fn, ...)
+    if ok then return value end
+    logger.warn("[Reading Room]", value)
+end
+
+local function duration(seconds)
+    if type(seconds) ~= "number" then return "—" end
+    local minutes = math.floor(math.max(0, seconds) / 60)
+    local hours = math.floor(minutes / 60)
+    if hours == 0 then return minutes .. " min" end
+    if minutes % 60 == 0 then return hours .. " h" end
+    return string.format("%d h %02d m", hours, minutes % 60)
+end
+
+local function readStats(now)
+    if not insights then return end
+    local date = os.date("%Y-%m-%d", now)
+    local year = tonumber(os.date("%Y", now))
+    local month = tonumber(os.date("%m", now))
+    local days = try(insights.getDailyStatsInRange, date, date)
+    local months = try(insights.getMonthlyReadingHours, year)
+    local count = try(insights.getFinishedBookCountForYear, year)
+    local goal = goalSettings and try(goalSettings.readReadingGoal, year)
+    return days and (days[date] and days[date].seconds or 0),
+        months and months[month] and months[month].seconds, count, goal
+end
+
+local function passage(book, bookdata)
+    local getter = bookdata.getRandomHighlight
+    local fromBook = upvalue(getter, "collectHighlightsFromBook")
+    local fromLibrary = upvalue(getter, "collectAllBooksHighlights")
+    local highlights = book.cover_path and try(fromBook, book.cover_path, false)
+    local credit = book.title
+    if not highlights or #highlights == 0 then
+        highlights = try(fromLibrary)
+        credit = nil
+    end
+    if highlights and #highlights > 0 then
+        local pick = highlights[math.random(#highlights)]
+        local words = bookdata.truncateText(pick.text:gsub("%s+", " "), 165)
+        return bookdata.addQuotationMarks(words), pick.book_title or credit or "Reading history"
+    end
+    return "“I am no bird; and no net ensnares me.”", "Jane Eyre · Charlotte Brontë"
+end
+
+local function bookTime(ui, book)
+    if not book.avg_time or book.avg_time <= 0 or not book.page then return "—" end
+    local live = ui and ui.document
+        and try(ui.document.getTotalPagesLeft, ui.document, book.page)
+    local left = live or (book.doc_pages and (book.doc_pages - book.page))
+    if not left then return "—" end
+    return duration(left * book.avg_time)
+end
+
+-- Paint a white page, then the placed widgets and solid black rules/icons.
+local Page = Container:extend {}
+function Page:getSize()
+    return self.dimen
+end
+
+function Page:paintTo(bb, x, y)
+    self.dimen.x, self.dimen.y = x, y
+    bb:paintRect(x, y, self.dimen.w, self.dimen.h, WHITE)
+    for _, rect in ipairs(self.rules) do
+        bb:paintRect(x + rect[1], y + rect[2], rect[3], rect[4], BLACK)
+    end
+    for i, widget in ipairs(self) do
+        local pos = self.positions[i]
+        widget:paintTo(bb, x + pos[1], y + pos[2])
+    end
+end
+
+local function layout(ui, book, bookdata, fetchCover, isCoverExcluded)
+    local w, h = Screen:getWidth(), Screen:getHeight()
+    local short = math.min(w, h)
+    local function size(r) return math.max(1, math.floor(r * short + 0.5)) end
+    local function pixel(n) return math.floor(n + 0.5) end
+    local page = Page:new { dimen = Geom:new { w = w, h = h }, positions = {}, rules = {} }
+    local function place(widget, x, y)
+        page[#page + 1] = widget
+        page.positions[#page] = { pixel(x), pixel(y) }
+    end
+    local function rule(x, y, width, height)
+        if width > 0 and height > 0 then
+            page.rules[#page.rules + 1] = { pixel(x), pixel(y), pixel(width), pixel(height) }
+        end
+    end
+    local function label(value, em, maxWidth)
+        return Text:new { text = value, face = Font:getFace(SERIF, size(em)),
+            fgcolor = BLACK, max_width = maxWidth }
+    end
+    local function center(widget, cx, y)
+        place(widget, cx - widget:getSize().w / 2, y)
+    end
+
+    -- Draw the small status and footer icons as solid pixels so they survive e-ink.
+    local dot = size(0.003)
+    local function icon(pattern, x, y)
+        for iy, line in ipairs(pattern) do
+            for ix = 1, #line do
+                if line:sub(ix, ix) == "#" then
+                    rule(x + (ix - 1) * dot, y + (iy - 1) * dot, dot, dot)
+                end
+            end
+        end
+    end
+
+    local now = os.time()
+    local network = try(Network.isWifiOn, Network)
+    local connected = network and try(Network.isConnected, Network)
+    local wifi = network == nil and "Wi-Fi —" or (network and (connected and "Wi-Fi on" or "Wi-Fi idle") or "Wi-Fi off")
+    local power = require("device"):getPowerDevice()
+    local battery = power and try(power.getCapacity, power)
+    local clock = label(os.date("%H:%M", now), 0.167)
+    local top = pixel(h * 0.095)
+    center(clock, w / 2, top)
+    local status = label(table.concat({ os.date("%a, %d %b", now), wifi }, "  ·  "), 0.029, w / 2)
+    local charge = label(type(battery) == "number" and string.format("%d%%", battery) or "—", 0.029)
+    local sw, sh = status:getSize().w, status:getSize().h
+    local statusX = (w - sw - dot * 20 - charge:getSize().w) / 2
+    local statusY = top + clock:getSize().h + size(0.022)
+    place(status, statusX, statusY)
+    local batteryX = statusX + sw + dot * 8
+    local batteryY = statusY + (sh - dot * 7) / 2
+    icon({ "########..", "#......#..", "#......###", "#......#.#",
+        "#......###", "#......#..", "########.." }, batteryX, batteryY)
+    if type(battery) == "number" then
+        rule(batteryX + dot, batteryY + dot, dot * math.floor(6 * math.min(100, math.max(0, battery)) / 100), dot * 5)
+    end
+    place(charge, batteryX + dot * 12, statusY)
+
+    local margin = size(0.075)
+    local content = w - margin * 2
+    local footer = pixel(h * 0.81)
+    local middleTop = pixel(h * 0.40)
+    local middleBottom = footer - size(0.055)
+    local middleHeight = middleBottom - middleTop
+    local coverWidth = size(0.24)
+    local gap = size(0.05)
+    local quote, credit = passage(book, bookdata)
+    local cover
+    if fetchCover and isCoverExcluded and not isCoverExcluded(ui, book) then
+        cover = try(fetchCover, ui, book, ui and ui.document)
+    end
+    local quoteX = margin
+    if cover then
+        local scale = math.min(coverWidth / cover:getWidth(), middleHeight / cover:getHeight())
+        local cw, ch = pixel(cover:getWidth() * scale), pixel(cover:getHeight() * scale)
+        local cy = middleTop + (middleHeight - ch) / 2
+        local cx = margin + (coverWidth - cw) / 2
+        local stroke = size(0.0025)
+        rule(cx - stroke, cy - stroke, cw + 2 * stroke, ch + 2 * stroke)
+        place(Image:new { image = cover, image_disposable = false, width = cw, height = ch }, cx, cy)
+        quoteX = margin + coverWidth + gap
+    end
+    local quoteWidth = w - margin - quoteX
+    local attribution = label(credit, 0.026, quoteWidth)
+    local attributionHeight = attribution:getSize().h + size(0.013)
+    local excerpt
+    for _, em in ipairs({ 0.042, 0.036, 0.031, 0.027 }) do
+        if excerpt then excerpt:free() end
+        excerpt = TextBox:new { text = quote, face = Font:getFace(ITALIC, size(em)),
+            width = quoteWidth, fgcolor = BLACK, alignment = "left" }
+        if excerpt:getSize().h + attributionHeight <= middleHeight then break end
+    end
+    local excerptHeight = excerpt:getSize().h
+    local quoteY = middleTop + math.max(0, (middleHeight - excerptHeight - attributionHeight) / 2)
+    place(excerpt, quoteX, quoteY)
+    place(attribution, quoteX, quoteY + excerptHeight + size(0.013))
+
+    local today, month, finished, target = readStats(now)
+    local col = content / 3
+    local stroke = size(0.0025)
+    local row = footer + size(0.027)
+    local step = size(0.046)
+    rule(margin, footer, content, stroke)
+    center(label(bookTime(ui, book), 0.036, col), margin + col / 2, row)
+    center(label("left in book", 0.025, col), margin + col / 2, row + step)
+
+    local function activity(value, y, pattern)
+        local item = label(value, 0.028, col - dot * 9)
+        local dimensions = item:getSize()
+        local x = margin + col * 1.5 - (dimensions.w + dot * 9) / 2
+        icon(pattern, x, y + (dimensions.h - dot * 7) / 2)
+        place(item, x + dot * 9, y)
+    end
+    local todayText = today and (math.floor(today / 60) .. " min") or "—"
+    local monthText = month and (string.format("%.1f", month / 3600):gsub("%.0$", "") .. " h") or "—"
+    activity(todayText .. " today", row, { "#######", ".#...#.", "..#.#..", "...#...",
+        "..###..", ".#...#.", "#######" })
+    activity(monthText .. " this month", row + step, { ".#...#.", "#######", "#.....#", "#######",
+        "#.#.#.#", "#.....#", "#######" })
+
+    local goalText = finished and target and string.format("%d / %d books", finished, target) or "— books"
+    local goalX = margin + col * 2.5
+    center(label(goalText, 0.031, col), goalX, row)
+    local width, height = pixel(col * 0.72), size(0.013)
+    local x, y = goalX - width / 2, row + step + size(0.006)
+    rule(x, y, width, stroke)
+    rule(x, y + height - stroke, width, stroke)
+    rule(x, y, stroke, height)
+    rule(x + width - stroke, y, stroke, height)
+    if finished and target and target > 0 then
+        rule(x + stroke, y + stroke, (width - 2 * stroke) * math.min(1, math.max(0, finished / target)),
+            height - 2 * stroke)
+    end
+    return page
+end
+
+userpatch.registerPatchPluginFunc("customisablesleepscreen", function(plugin)
+    local getInfobox = upvalue(plugin._installScreensaverHook, "getInfobox")
+    local infobox = try(getInfobox)
+    if not infobox or installed[infobox] then return end
+    local stock = infobox.buildInfoBox
+    local bookdata = package.loaded.css_infobox_bookdata
+    local sections = package.loaded.css_infobox_sections
+    local background = package.loaded.css_infobox_background
+    if not bookdata or not sections or not background then
+        logger.warn("[Reading Room] Customisable Sleep Screen internals changed")
+        return
+    end
+    local fetchCover = upvalue(sections.buildBookSection, "fetchCoverBB")
+    infobox.buildInfoBox = function(ui, state, book)
+        if book then
+            local widget = try(layout, ui, book, bookdata, fetchCover, background.isCoverExcluded)
+            if widget then return widget end
+        end
+        return stock(ui, state, book)
+    end
+    installed[infobox] = true
+end)
