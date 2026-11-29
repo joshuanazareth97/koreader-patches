@@ -190,42 +190,43 @@ local function layout(ui, book, bookdata, fetchCover, isCoverExcluded)
     local date = label("— " .. os.date("%a, %d %b", now) .. " —", 0.029)
     center(date, w / 2, top + clock:getSize().h + supportingSize(0.022))
 
+    local statusScale = 2
     local charge = Text:new { text = type(battery) == "number" and string.format("%d%%", battery) or "—",
-        face = face(16), fgcolor = BLACK }
+        face = face(16 * statusScale), fgcolor = BLACK }
     local chargeSize = charge:getSize()
     local statusY = pixel(h * 0.052)
-    local iconY = statusY + (chargeSize.h - 16) / 2
-    local statusX = (w - 54 - chargeSize.w) / 2
+    local iconY = statusY + (chargeSize.h - 16 * statusScale) / 2
+    local statusX = (w - 54 * statusScale - chargeSize.w) / 2
+    local function statusRule(x, y, width, height)
+        rule(statusX + x * statusScale, iconY + y * statusScale,
+            width * statusScale, height * statusScale)
+    end
     -- Stepped two-pixel arcs, with a slash when the radio is off.
-    local function wifiStroke(x, y, width, height)
-        rule(statusX + x, iconY + y, width, height)
-    end
-    wifiStroke(4, 2, 8, 2)
-    wifiStroke(2, 3, 3, 2)
-    wifiStroke(11, 3, 3, 2)
-    wifiStroke(0, 5, 3, 2)
-    wifiStroke(13, 5, 3, 2)
+    statusRule(4, 2, 8, 2)
+    statusRule(2, 3, 3, 2)
+    statusRule(11, 3, 3, 2)
+    statusRule(0, 5, 3, 2)
+    statusRule(13, 5, 3, 2)
     if connected then
-        wifiStroke(5, 7, 6, 2)
-        wifiStroke(3, 9, 3, 2)
-        wifiStroke(10, 9, 3, 2)
+        statusRule(5, 7, 6, 2)
+        statusRule(3, 9, 3, 2)
+        statusRule(10, 9, 3, 2)
     end
-    wifiStroke(7, 12, 2, 2)
+    statusRule(7, 12, 2, 2)
     if not network then
-        for offset = 0, 14 do wifiStroke(offset, offset, 2, 2) end
+        for offset = 0, 14 do statusRule(offset, offset, 2, 2) end
     end
-    rule(statusX + 24, iconY + 6, 3, 3)
-    local batteryX = statusX + 36
-    rule(batteryX + 3, iconY, 4, 2)
-    rule(batteryX, iconY + 2, 10, 2)
-    rule(batteryX, iconY + 4, 2, 10)
-    rule(batteryX + 8, iconY + 4, 2, 10)
-    rule(batteryX, iconY + 14, 10, 2)
+    statusRule(24, 6, 3, 3)
+    statusRule(39, 0, 4, 2)
+    statusRule(36, 2, 10, 2)
+    statusRule(36, 4, 2, 10)
+    statusRule(44, 4, 2, 10)
+    statusRule(36, 14, 10, 2)
     if type(battery) == "number" then
         local fill = pixel(8 * math.min(100, math.max(0, battery)) / 100)
-        rule(batteryX + 3, iconY + 13 - fill, 4, fill)
+        statusRule(39, 13 - fill, 4, fill)
     end
-    place(charge, statusX + 54, statusY)
+    place(charge, statusX + 54 * statusScale, statusY)
 
     local margin = supportingSize(0.075)
     local content = w - margin * 2
