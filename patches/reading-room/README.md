@@ -4,6 +4,10 @@ A black-on-white KOReader sleep screen with a large serif clock, date, Wi-Fi and
 
 The footer shows estimated time left in the current book, minutes read today, hours read this month, and books finished toward your annual goal. The daily, monthly, and annual figures come from Reading Insights, including its manual finished-book adjustments.
 
+## Font
+
+The patch uses Bookerly if KOReader can see it, including the Kindle’s built-in copy. If it is missing, add your Bookerly Regular and Italic font files to the `fonts` folder on the Kindle’s USB drive and restart KOReader. The patch falls back to Noto Serif when Bookerly is unavailable.
+
 ## Install
 
 1. Enable [Customisable Sleep Screen](https://github.com/pxlflux/customisablesleepscreen.koplugin) and [Reading Insights](https://github.com/peterboda236/readinginsights.koplugin). The patch targets versions 2.5.0 and 9.3.1, respectively.
