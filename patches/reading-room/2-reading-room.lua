@@ -91,7 +91,7 @@ local function passage(book, bookdata)
     local fromBook = upvalue(getter, "collectHighlightsFromBook")
     local fromLibrary = upvalue(getter, "collectAllBooksHighlights")
     local highlights = book.cover_path and try(fromBook, book.cover_path, false)
-    local credit = book.title
+    local credit = book.authors or book.title
     if not highlights or #highlights == 0 then
         highlights = try(fromLibrary)
         credit = nil
@@ -99,9 +99,9 @@ local function passage(book, bookdata)
     if highlights and #highlights > 0 then
         local pick = highlights[math.random(#highlights)]
         local words = bookdata.truncateText(pick.text:gsub("%s+", " "), 165)
-        return bookdata.addQuotationMarks(words), pick.book_title or credit or "Reading history"
+        return bookdata.addQuotationMarks(words), pick.book_authors or pick.book_title or credit or "Reading history"
     end
-    return "“I am no bird; and no net ensnares me.”", "Jane Eyre · Charlotte Brontë"
+    return "“I am no bird; and no net ensnares me.”", "Charlotte Brontë"
 end
 
 local function bookTime(ui, book)
@@ -141,7 +141,7 @@ local function layout(ui, book, bookdata, fetchCover, isCoverExcluded)
     -- screen scaling internally, so convert back to its input units.
     local fontScale = Screen:scaleBySize(600) / 600
     local function face(pixels, isItalic)
-        local fontSize = math.max(1, math.floor(pixels / fontScale + 0.5))
+        local fontSize = math.max(1, (pixels - 0.5) / fontScale)
         local preferred = isItalic and italic or regular
         return (preferred and Font:getFace(preferred, fontSize))
             or Font:getFace(isItalic and ITALIC or SERIF, fontSize)
@@ -181,24 +181,35 @@ local function layout(ui, book, bookdata, fetchCover, isCoverExcluded)
     local now = os.time()
     local network = try(Network.isWifiOn, Network)
     local connected = network and try(Network.isConnected, Network)
-    local wifi = network == nil and "Wi-Fi —" or (network and (connected and "Wi-Fi on" or "Wi-Fi idle") or "Wi-Fi off")
     local power = require("device"):getPowerDevice()
     local battery = power and try(power.getCapacity, power)
     local clock = label(os.date("%H:%M", now), 0.167, nil, true)
     local top = pixel(h * 0.095)
     center(clock, w / 2, top)
-    local status = label(table.concat({ os.date("%a, %d %b", now), wifi }, "  ·  "), 0.029, w / 2)
+    local date = label("— " .. os.date("%a, %d %b", now) .. " —", 0.029)
+    center(date, w / 2, top + clock:getSize().h + supportingSize(0.022))
+
     local charge = label(type(battery) == "number" and string.format("%d%%", battery) or "—", 0.029)
-    local sw, sh = status:getSize().w, status:getSize().h
-    local statusX = (w - sw - dot * 20 - charge:getSize().w) / 2
-    local statusY = top + clock:getSize().h + supportingSize(0.022)
-    place(status, statusX, statusY)
-    local batteryX = statusX + sw + dot * 8
-    local batteryY = statusY + (sh - dot * 7) / 2
+    local chargeSize = charge:getSize()
+    local statusY = pixel(h * 0.052)
+    local iconY = statusY + (chargeSize.h - dot * 7) / 2
+    local statusX = (w - dot * 35 - chargeSize.w) / 2
+    if connected then
+        icon({ "..#####..", ".#.....#.", "#..###..#", "..#...#..",
+            "....#....", ".........", "....#...." }, statusX, iconY)
+    elseif network then
+        icon({ "..#####..", ".#.....#.", "#.......#", "..#...#..",
+            ".........", ".........", "....#...." }, statusX, iconY)
+    else
+        icon({ "#.#####..", ".#.....#.", "#.#.....#", "...#.....",
+            "....#....", ".....#...", "......#.." }, statusX, iconY)
+    end
+    rule(statusX + dot * 15, iconY + dot * 3, dot * 2, dot * 2)
+    local batteryX = statusX + dot * 23
     icon({ "########..", "#......#..", "#......###", "#......#.#",
-        "#......###", "#......#..", "########.." }, batteryX, batteryY)
+        "#......###", "#......#..", "########.." }, batteryX, iconY)
     if type(battery) == "number" then
-        rule(batteryX + dot, batteryY + dot, dot * math.floor(6 * math.min(100, math.max(0, battery)) / 100), dot * 5)
+        rule(batteryX + dot, iconY + dot, dot * math.floor(6 * math.min(100, math.max(0, battery)) / 100), dot * 5)
     end
     place(charge, batteryX + dot * 12, statusY)
 
@@ -208,7 +219,7 @@ local function layout(ui, book, bookdata, fetchCover, isCoverExcluded)
     local middleTop = pixel(h * 0.40)
     local middleBottom = footer - supportingSize(0.055)
     local middleHeight = middleBottom - middleTop
-    local coverWidth = size(0.24)
+    local coverWidth = size(0.32)
     local gap = supportingSize(0.05)
     local quote, credit = passage(book, bookdata)
     local cover
@@ -227,15 +238,11 @@ local function layout(ui, book, bookdata, fetchCover, isCoverExcluded)
         quoteX = margin + coverWidth + gap
     end
     local quoteWidth = w - margin - quoteX
-    local attribution = label(credit, 0.026, quoteWidth)
+    local attribution = Text:new { text = credit, face = face(14),
+        fgcolor = BLACK, max_width = quoteWidth }
     local attributionHeight = attribution:getSize().h + supportingSize(0.013)
-    local excerpt
-    for _, em in ipairs({ 0.042, 0.036, 0.031, 0.027 }) do
-        if excerpt then excerpt:free() end
-        excerpt = TextBox:new { text = quote, face = face(size(em), true),
-            width = quoteWidth, fgcolor = BLACK, alignment = "left" }
-        if excerpt:getSize().h + attributionHeight <= middleHeight then break end
-    end
+    local excerpt = TextBox:new { text = quote, face = face(16, true),
+        width = quoteWidth, fgcolor = BLACK, alignment = "left" }
     local excerptHeight = excerpt:getSize().h
     local quoteY = middleTop + math.max(0, (middleHeight - excerptHeight - attributionHeight) / 2)
     place(excerpt, quoteX, quoteY)
