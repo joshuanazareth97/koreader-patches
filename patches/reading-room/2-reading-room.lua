@@ -137,10 +137,14 @@ local function layout(ui, book, bookdata, fetchCover, isCoverExcluded)
     local function size(r) return math.max(1, math.floor(r * short + 0.5)) end
     local function supportingSize(r) return size(r * SUPPORTING_SCALE) end
     local regular, italic = findBookerly()
-    local function face(em, isItalic)
+    -- Layout sizes are already in screen pixels. Font:getFace applies KOReader's
+    -- screen scaling internally, so convert back to its input units.
+    local fontScale = Screen:scaleBySize(600) / 600
+    local function face(pixels, isItalic)
+        local fontSize = math.max(1, math.floor(pixels / fontScale + 0.5))
         local preferred = isItalic and italic or regular
-        return (preferred and Font:getFace(preferred, em))
-            or Font:getFace(isItalic and ITALIC or SERIF, em)
+        return (preferred and Font:getFace(preferred, fontSize))
+            or Font:getFace(isItalic and ITALIC or SERIF, fontSize)
     end
     local function pixel(n) return math.floor(n + 0.5) end
     local page = Page:new { dimen = Geom:new { w = w, h = h }, positions = {}, rules = {} }
