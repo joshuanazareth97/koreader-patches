@@ -10,6 +10,7 @@ local Network = require("ui/network/manager")
 local Blitbuffer = require("ffi/blitbuffer")
 local Geom = require("ui/geometry")
 local Font = require("ui/font")
+local FontList = require("fontlist")
 local Text = require("ui/widget/textwidget")
 local TextBox = require("ui/widget/textboxwidget")
 local Image = require("ui/widget/imagewidget")
@@ -18,6 +19,24 @@ local Container = require("ui/widget/container/widgetcontainer")
 local BLACK, WHITE = Blitbuffer.COLOR_BLACK, Blitbuffer.COLOR_WHITE
 local SERIF = "NotoSerif-Regular.ttf"
 local ITALIC = "NotoSerif-Italic.ttf"
+local SUPPORTING_SCALE = 0.8
+
+local function findBookerly()
+    local regular, italic
+    for _, path in ipairs(FontList:getFontList()) do
+        local filename = (path:match("[^/]+$") or path):lower()
+        local stem = filename:match("^(.*)%.ttf$") or filename:match("^(.*)%.otf$")
+        if stem then
+            stem = stem:gsub("[%s_-]", "")
+            if stem == "bookerly" or stem == "bookerlyregular" then
+                regular = regular or path
+            elseif stem == "bookerlyitalic" then
+                italic = italic or path
+            end
+        end
+    end
+    return regular, italic
+end
 local insights, goalSettings
 local installed = setmetatable({}, { __mode = "k" })
 
@@ -116,6 +135,13 @@ local function layout(ui, book, bookdata, fetchCover, isCoverExcluded)
     local w, h = Screen:getWidth(), Screen:getHeight()
     local short = math.min(w, h)
     local function size(r) return math.max(1, math.floor(r * short + 0.5)) end
+    local function supportingSize(r) return size(r * SUPPORTING_SCALE) end
+    local regular, italic = findBookerly()
+    local function face(em, isItalic)
+        local preferred = isItalic and italic or regular
+        return (preferred and Font:getFace(preferred, em))
+            or Font:getFace(isItalic and ITALIC or SERIF, em)
+    end
     local function pixel(n) return math.floor(n + 0.5) end
     local page = Page:new { dimen = Geom:new { w = w, h = h }, positions = {}, rules = {} }
     local function place(widget, x, y)
@@ -127,8 +153,9 @@ local function layout(ui, book, bookdata, fetchCover, isCoverExcluded)
             page.rules[#page.rules + 1] = { pixel(x), pixel(y), pixel(width), pixel(height) }
         end
     end
-    local function label(value, em, maxWidth)
-        return Text:new { text = value, face = Font:getFace(SERIF, size(em)),
+    local function label(value, em, maxWidth, hero)
+        local fontSize = hero and size(em) or supportingSize(em)
+        return Text:new { text = value, face = face(fontSize),
             fgcolor = BLACK, max_width = maxWidth }
     end
     local function center(widget, cx, y)
@@ -136,7 +163,7 @@ local function layout(ui, book, bookdata, fetchCover, isCoverExcluded)
     end
 
     -- Draw the small status and footer icons as solid pixels so they survive e-ink.
-    local dot = size(0.003)
+    local dot = supportingSize(0.003)
     local function icon(pattern, x, y)
         for iy, line in ipairs(pattern) do
             for ix = 1, #line do
@@ -153,14 +180,14 @@ local function layout(ui, book, bookdata, fetchCover, isCoverExcluded)
     local wifi = network == nil and "Wi-Fi —" or (network and (connected and "Wi-Fi on" or "Wi-Fi idle") or "Wi-Fi off")
     local power = require("device"):getPowerDevice()
     local battery = power and try(power.getCapacity, power)
-    local clock = label(os.date("%H:%M", now), 0.167)
+    local clock = label(os.date("%H:%M", now), 0.167, nil, true)
     local top = pixel(h * 0.095)
     center(clock, w / 2, top)
     local status = label(table.concat({ os.date("%a, %d %b", now), wifi }, "  ·  "), 0.029, w / 2)
     local charge = label(type(battery) == "number" and string.format("%d%%", battery) or "—", 0.029)
     local sw, sh = status:getSize().w, status:getSize().h
     local statusX = (w - sw - dot * 20 - charge:getSize().w) / 2
-    local statusY = top + clock:getSize().h + size(0.022)
+    local statusY = top + clock:getSize().h + supportingSize(0.022)
     place(status, statusX, statusY)
     local batteryX = statusX + sw + dot * 8
     local batteryY = statusY + (sh - dot * 7) / 2
@@ -171,14 +198,14 @@ local function layout(ui, book, bookdata, fetchCover, isCoverExcluded)
     end
     place(charge, batteryX + dot * 12, statusY)
 
-    local margin = size(0.075)
+    local margin = supportingSize(0.075)
     local content = w - margin * 2
     local footer = pixel(h * 0.81)
     local middleTop = pixel(h * 0.40)
-    local middleBottom = footer - size(0.055)
+    local middleBottom = footer - supportingSize(0.055)
     local middleHeight = middleBottom - middleTop
     local coverWidth = size(0.24)
-    local gap = size(0.05)
+    local gap = supportingSize(0.05)
     local quote, credit = passage(book, bookdata)
     local cover
     if fetchCover and isCoverExcluded and not isCoverExcluded(ui, book) then
@@ -190,31 +217,31 @@ local function layout(ui, book, bookdata, fetchCover, isCoverExcluded)
         local cw, ch = pixel(cover:getWidth() * scale), pixel(cover:getHeight() * scale)
         local cy = middleTop + (middleHeight - ch) / 2
         local cx = margin + (coverWidth - cw) / 2
-        local stroke = size(0.0025)
+        local stroke = supportingSize(0.0025)
         rule(cx - stroke, cy - stroke, cw + 2 * stroke, ch + 2 * stroke)
         place(Image:new { image = cover, image_disposable = false, width = cw, height = ch }, cx, cy)
         quoteX = margin + coverWidth + gap
     end
     local quoteWidth = w - margin - quoteX
     local attribution = label(credit, 0.026, quoteWidth)
-    local attributionHeight = attribution:getSize().h + size(0.013)
+    local attributionHeight = attribution:getSize().h + supportingSize(0.013)
     local excerpt
     for _, em in ipairs({ 0.042, 0.036, 0.031, 0.027 }) do
         if excerpt then excerpt:free() end
-        excerpt = TextBox:new { text = quote, face = Font:getFace(ITALIC, size(em)),
+        excerpt = TextBox:new { text = quote, face = face(size(em), true),
             width = quoteWidth, fgcolor = BLACK, alignment = "left" }
         if excerpt:getSize().h + attributionHeight <= middleHeight then break end
     end
     local excerptHeight = excerpt:getSize().h
     local quoteY = middleTop + math.max(0, (middleHeight - excerptHeight - attributionHeight) / 2)
     place(excerpt, quoteX, quoteY)
-    place(attribution, quoteX, quoteY + excerptHeight + size(0.013))
+    place(attribution, quoteX, quoteY + excerptHeight + supportingSize(0.013))
 
     local today, month, finished, target = readStats(now)
     local col = content / 3
-    local stroke = size(0.0025)
-    local row = footer + size(0.027)
-    local step = size(0.046)
+    local stroke = supportingSize(0.0025)
+    local row = footer + supportingSize(0.027)
+    local step = supportingSize(0.046)
     rule(margin, footer, content, stroke)
     center(label(bookTime(ui, book), 0.036, col), margin + col / 2, row)
     center(label("left in book", 0.025, col), margin + col / 2, row + step)
@@ -236,8 +263,8 @@ local function layout(ui, book, bookdata, fetchCover, isCoverExcluded)
     local goalText = finished and target and string.format("%d / %d books", finished, target) or "— books"
     local goalX = margin + col * 2.5
     center(label(goalText, 0.031, col), goalX, row)
-    local width, height = pixel(col * 0.72), size(0.013)
-    local x, y = goalX - width / 2, row + step + size(0.006)
+    local width, height = pixel(col * 0.72 * SUPPORTING_SCALE), supportingSize(0.013)
+    local x, y = goalX - width / 2, row + step + supportingSize(0.006)
     rule(x, y, width, stroke)
     rule(x, y + height - stroke, width, stroke)
     rule(x, y, stroke, height)
