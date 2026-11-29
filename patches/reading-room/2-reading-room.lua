@@ -253,10 +253,10 @@ local function layout(ui, book, bookdata, fetchCover, isCoverExcluded)
         quoteX = margin + coverWidth + gap
     end
     local quoteWidth = w - margin - quoteX
-    local attribution = Text:new { text = credit, face = face(16),
+    local attribution = Text:new { text = credit, face = face(18),
         fgcolor = BLACK, max_width = quoteWidth }
     local attributionHeight = attribution:getSize().h + supportingSize(0.013)
-    local excerpt = TextBox:new { text = quote, face = face(20, true),
+    local excerpt = TextBox:new { text = quote, face = face(24, true),
         width = quoteWidth, fgcolor = BLACK, alignment = "left" }
     local excerptHeight = excerpt:getSize().h
     local quoteY = middleTop + math.max(0, (middleHeight - excerptHeight - attributionHeight) / 2)
