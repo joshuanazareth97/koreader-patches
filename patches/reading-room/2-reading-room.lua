@@ -153,8 +153,9 @@ local function layout(ui, book, bookdata, fetchCover, isCoverExcluded)
         page.positions[#page] = { pixel(x), pixel(y) }
     end
     local function rule(x, y, width, height)
+        width, height = pixel(width), pixel(height)
         if width > 0 and height > 0 then
-            page.rules[#page.rules + 1] = { pixel(x), pixel(y), pixel(width), pixel(height) }
+            page.rules[#page.rules + 1] = { pixel(x), pixel(y), width, height }
         end
     end
     local function label(value, em, maxWidth, hero)
@@ -189,37 +190,50 @@ local function layout(ui, book, bookdata, fetchCover, isCoverExcluded)
     local date = label("— " .. os.date("%a, %d %b", now) .. " —", 0.029)
     center(date, w / 2, top + clock:getSize().h + supportingSize(0.022))
 
-    local charge = label(type(battery) == "number" and string.format("%d%%", battery) or "—", 0.029)
+    local charge = Text:new { text = type(battery) == "number" and string.format("%d%%", battery) or "—",
+        face = face(16), fgcolor = BLACK }
     local chargeSize = charge:getSize()
     local statusY = pixel(h * 0.052)
-    local iconY = statusY + (chargeSize.h - dot * 7) / 2
-    local statusX = (w - dot * 35 - chargeSize.w) / 2
+    local iconY = statusY + (chargeSize.h - 16) / 2
+    local statusX = (w - 54 - chargeSize.w) / 2
+    -- Stepped two-pixel arcs, with a slash when the radio is off.
+    local function wifiStroke(x, y, width, height)
+        rule(statusX + x, iconY + y, width, height)
+    end
+    wifiStroke(4, 2, 8, 2)
+    wifiStroke(2, 3, 3, 2)
+    wifiStroke(11, 3, 3, 2)
+    wifiStroke(0, 5, 3, 2)
+    wifiStroke(13, 5, 3, 2)
     if connected then
-        icon({ "..#####..", ".#.....#.", "#..###..#", "..#...#..",
-            "....#....", ".........", "....#...." }, statusX, iconY)
-    elseif network then
-        icon({ "..#####..", ".#.....#.", "#.......#", "..#...#..",
-            ".........", ".........", "....#...." }, statusX, iconY)
-    else
-        icon({ "#.#####..", ".#.....#.", "#.#.....#", "...#.....",
-            "....#....", ".....#...", "......#.." }, statusX, iconY)
+        wifiStroke(5, 7, 6, 2)
+        wifiStroke(3, 9, 3, 2)
+        wifiStroke(10, 9, 3, 2)
     end
-    rule(statusX + dot * 15, iconY + dot * 3, dot * 2, dot * 2)
-    local batteryX = statusX + dot * 23
-    icon({ "########..", "#......#..", "#......###", "#......#.#",
-        "#......###", "#......#..", "########.." }, batteryX, iconY)
+    wifiStroke(7, 12, 2, 2)
+    if not network then
+        for offset = 0, 14 do wifiStroke(offset, offset, 2, 2) end
+    end
+    rule(statusX + 24, iconY + 6, 3, 3)
+    local batteryX = statusX + 36
+    rule(batteryX + 3, iconY, 4, 2)
+    rule(batteryX, iconY + 2, 10, 2)
+    rule(batteryX, iconY + 4, 2, 10)
+    rule(batteryX + 8, iconY + 4, 2, 10)
+    rule(batteryX, iconY + 14, 10, 2)
     if type(battery) == "number" then
-        rule(batteryX + dot, iconY + dot, dot * math.floor(6 * math.min(100, math.max(0, battery)) / 100), dot * 5)
+        local fill = pixel(8 * math.min(100, math.max(0, battery)) / 100)
+        rule(batteryX + 3, iconY + 13 - fill, 4, fill)
     end
-    place(charge, batteryX + dot * 12, statusY)
+    place(charge, statusX + 54, statusY)
 
     local margin = supportingSize(0.075)
     local content = w - margin * 2
     local footer = pixel(h * 0.81)
-    local middleTop = pixel(h * 0.40)
+    local middleTop = pixel(h * 0.35)
     local middleBottom = footer - supportingSize(0.055)
     local middleHeight = middleBottom - middleTop
-    local coverWidth = size(0.32)
+    local coverWidth = size(0.384)
     local gap = supportingSize(0.05)
     local quote, credit = passage(book, bookdata)
     local cover
@@ -238,10 +252,10 @@ local function layout(ui, book, bookdata, fetchCover, isCoverExcluded)
         quoteX = margin + coverWidth + gap
     end
     local quoteWidth = w - margin - quoteX
-    local attribution = Text:new { text = credit, face = face(14),
+    local attribution = Text:new { text = credit, face = face(16),
         fgcolor = BLACK, max_width = quoteWidth }
     local attributionHeight = attribution:getSize().h + supportingSize(0.013)
-    local excerpt = TextBox:new { text = quote, face = face(16, true),
+    local excerpt = TextBox:new { text = quote, face = face(20, true),
         width = quoteWidth, fgcolor = BLACK, alignment = "left" }
     local excerptHeight = excerpt:getSize().h
     local quoteY = middleTop + math.max(0, (middleHeight - excerptHeight - attributionHeight) / 2)
@@ -254,36 +268,46 @@ local function layout(ui, book, bookdata, fetchCover, isCoverExcluded)
     local row = footer + supportingSize(0.027)
     local step = supportingSize(0.046)
     rule(margin, footer, content, stroke)
-    center(label(bookTime(ui, book), 0.036, col), margin + col / 2, row)
-    center(label("left in book", 0.025, col), margin + col / 2, row + step)
-
-    local function activity(value, y, pattern)
-        local item = label(value, 0.028, col - dot * 9)
-        local dimensions = item:getSize()
-        local x = margin + col * 1.5 - (dimensions.w + dot * 9) / 2
-        icon(pattern, x, y + (dimensions.h - dot * 7) / 2)
-        place(item, x + dot * 9, y)
+    local function compactDuration(seconds)
+        if type(seconds) ~= "number" then return "—" end
+        local minutes = math.floor(math.max(0, seconds) / 60)
+        local hours = math.floor(minutes / 60)
+        if hours == 0 then return minutes .. "m" end
+        if minutes % 60 == 0 then return hours .. "h" end
+        return string.format("%dh%02dm", hours, minutes % 60)
     end
-    local todayText = today and (math.floor(today / 60) .. " min") or "—"
-    local monthText = month and (string.format("%.1f", month / 3600):gsub("%.0$", "") .. " h") or "—"
-    activity(todayText .. " today", row, { "#######", ".#...#.", "..#.#..", "...#...",
+
+    local todayLabel = label(compactDuration(today), 0.028, col - dot * 9)
+    local monthLabel = label(compactDuration(month), 0.028, col - dot * 9)
+    local activityWidth = dot * 9 + math.max(todayLabel:getSize().w, monthLabel:getSize().w)
+    local activityX = margin + col * 1.5 - activityWidth / 2
+    local function activity(item, y, pattern)
+        icon(pattern, activityX, y + (item:getSize().h - dot * 7) / 2)
+        place(item, activityX + dot * 9, y)
+    end
+    activity(todayLabel, row, { "#######", ".#...#.", "..#.#..", "...#...",
         "..###..", ".#...#.", "#######" })
-    activity(monthText .. " this month", row + step, { ".#...#.", "#######", "#.....#", "#######",
+    activity(monthLabel, row + step, { ".#...#.", "#######", "#.....#", "#######",
         "#.#.#.#", "#.....#", "#######" })
 
-    local goalText = finished and target and string.format("%d / %d books", finished, target) or "— books"
-    local goalX = margin + col * 2.5
-    center(label(goalText, 0.031, col), goalX, row)
-    local width, height = pixel(col * 0.72 * SUPPORTING_SCALE), supportingSize(0.013)
-    local x, y = goalX - width / 2, row + step + supportingSize(0.006)
-    rule(x, y, width, stroke)
-    rule(x, y + height - stroke, width, stroke)
-    rule(x, y, stroke, height)
-    rule(x + width - stroke, y, stroke, height)
-    if finished and target and target > 0 then
-        rule(x + stroke, y + stroke, (width - 2 * stroke) * math.min(1, math.max(0, finished / target)),
-            height - 2 * stroke)
+    local function trackedStat(value, x, fraction)
+        center(label(value, 0.031, col), x, row)
+        local width, height = pixel(col * 0.72 * SUPPORTING_SCALE), supportingSize(0.013)
+        local barX, y = x - width / 2, row + step + supportingSize(0.006)
+        rule(barX, y, width, stroke)
+        rule(barX, y + height - stroke, width, stroke)
+        rule(barX, y, stroke, height)
+        rule(barX + width - stroke, y, stroke, height)
+        if fraction then
+            local fill = (width - 2 * stroke) * math.min(1, math.max(0, fraction))
+            rule(barX + stroke, y + stroke, fill, height - 2 * stroke)
+        end
     end
+    local bookProgress = book.page and book.doc_pages and book.doc_pages > 0 and book.page / book.doc_pages
+    trackedStat(bookTime(ui, book), margin + col / 2, bookProgress)
+    local goalText = finished and target and string.format("%d / %d books", finished, target) or "— books"
+    local goalProgress = finished and target and target > 0 and finished / target
+    trackedStat(goalText, margin + col * 2.5, goalProgress)
     return page
 end
 
