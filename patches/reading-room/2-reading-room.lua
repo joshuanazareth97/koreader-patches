@@ -5,7 +5,8 @@
 
 local userpatch = require("userpatch")
 local logger = require("logger")
-local Screen = require("device").screen
+local Device = require("device")
+local Screen = Device.screen
 local Network = require("ui/network/manager")
 local Blitbuffer = require("ffi/blitbuffer")
 local Geom = require("ui/geometry")
@@ -69,10 +70,15 @@ local function try(fn, ...)
     logger.warn("[Reading Room]", value)
 end
 
-local function duration(seconds)
+local function formatDuration(seconds, compact)
     if type(seconds) ~= "number" then return "—" end
     local minutes = math.floor(math.max(0, seconds) / 60)
     local hours = math.floor(minutes / 60)
+    if compact then
+        if hours == 0 then return minutes .. "m" end
+        if minutes % 60 == 0 then return hours .. "h" end
+        return string.format("%dh%02dm", hours, minutes % 60)
+    end
     if hours == 0 then return minutes .. " min" end
     if minutes % 60 == 0 then return hours .. " h" end
     return string.format("%d h %02d m", hours, minutes % 60)
@@ -115,7 +121,7 @@ local function bookTime(ui, book)
         and try(ui.document.getTotalPagesLeft, ui.document, book.page)
     local left = live or (book.doc_pages and (book.doc_pages - book.page))
     if not left then return "—" end
-    return duration(left * book.avg_time)
+    return formatDuration(left * book.avg_time)
 end
 
 -- Paint a white page, then the placed widgets and solid black rules/icons.
@@ -136,74 +142,68 @@ function Page:paintTo(bb, x, y)
     end
 end
 
-local function layout(ui, book, bookdata, fetchCover, isCoverExcluded)
-    local w, h = Screen:getWidth(), Screen:getHeight()
-    local short = math.min(w, h)
-    local function size(r) return math.max(1, math.floor(r * short + 0.5)) end
-    local function supportingSize(r) return size(r * SUPPORTING_SCALE) end
-    local regular, italic = findBaskerville()
-    -- Layout sizes are already in screen pixels. Font:getFace applies KOReader's
-    -- screen scaling internally, so convert back to its input units.
-    local fontScale = Screen:scaleBySize(600) / 600
-    local function face(pixels, isItalic)
-        local fontSize = math.max(1, (pixels - 0.5) / fontScale)
-        local preferred = isItalic and italic or not isItalic and regular
-        return (preferred and Font:getFace(preferred, fontSize))
-            or Font:getFace(isItalic and ITALIC or SERIF, fontSize)
-    end
-    local function pixel(n) return math.floor(n + 0.5) end
-    local page = Page:new { dimen = Geom:new { w = w, h = h }, positions = {}, rules = {} }
-    local function place(widget, x, y)
-        page[#page + 1] = widget
-        page.positions[#page] = { pixel(x), pixel(y) }
-    end
-    local function rule(x, y, width, height)
-        width, height = pixel(width), pixel(height)
-        if width > 0 and height > 0 then
-            page.rules[#page.rules + 1] = { pixel(x), pixel(y), width, height }
-        end
-    end
-    local function label(value, em, maxWidth, hero)
-        local fontSize = hero and size(em) or supportingSize(em)
-        return Text:new { text = value, face = face(fontSize),
-            fgcolor = BLACK, max_width = maxWidth }
-    end
-    local function center(widget, cx, y)
-        place(widget, cx - widget:getSize().w / 2, y)
-    end
+local function pixel(n)
+    return math.floor(n + 0.5)
+end
 
-    -- Draw the small status and footer icons as solid pixels so they survive e-ink.
-    local dot = math.max(3, size(0.0045))
-    local function icon(pattern, x, y)
-        for iy, line in ipairs(pattern) do
-            for ix = 1, #line do
-                if line:sub(ix, ix) == "#" then
-                    rule(x + (ix - 1) * dot, y + (iy - 1) * dot, dot, dot)
-                end
-            end
-        end
-    end
+function Page:size(ratio)
+    return math.max(1, pixel(ratio * self.shortSide))
+end
 
-    local now = os.time()
+function Page:supportingSize(ratio)
+    return self:size(ratio * SUPPORTING_SCALE)
+end
+
+function Page:face(pixels, isItalic)
+    -- Font:getFace scales its input to the screen, so convert back from pixels.
+    local fontSize = math.max(1, (pixels - 0.5) / self.fontScale)
+    local preferred = isItalic and self.italic or not isItalic and self.regular
+    return (preferred and Font:getFace(preferred, fontSize))
+        or Font:getFace(isItalic and ITALIC or SERIF, fontSize)
+end
+
+function Page:text(value, pixels, maxWidth)
+    return Text:new { text = value, face = self:face(pixels),
+        fgcolor = BLACK, max_width = maxWidth }
+end
+
+function Page:place(widget, x, y)
+    self[#self + 1] = widget
+    self.positions[#self] = { pixel(x), pixel(y) }
+end
+
+function Page:center(widget, x, y)
+    self:place(widget, x - widget:getSize().w / 2, y)
+end
+
+function Page:rule(x, y, width, height)
+    width, height = pixel(width), pixel(height)
+    if width > 0 and height > 0 then
+        self.rules[#self.rules + 1] = { pixel(x), pixel(y), width, height }
+    end
+end
+
+local function drawHeader(page, now)
+    local w, h = page.dimen.w, page.dimen.h
     local network = try(Network.isWifiOn, Network)
     local connected = network and try(Network.isConnected, Network)
-    local power = require("device"):getPowerDevice()
+    local power = Device:getPowerDevice()
     local battery = power and try(power.getCapacity, power)
-    local clock = label(os.date("%H:%M", now), 0.167, nil, true)
+    local clock = page:text(os.date("%H:%M", now), page:size(0.167))
     local top = pixel(h * 0.095)
-    center(clock, w / 2, top)
-    local date = label("— " .. os.date("%a, %d %b", now) .. " —", 0.029)
-    center(date, w / 2, top + clock:getSize().h + supportingSize(0.022) - size(0.023))
+    page:center(clock, w / 2, top)
+    local date = page:text("— " .. os.date("%a, %d %b", now) .. " —", page:supportingSize(0.029))
+    page:center(date, w / 2, top + clock:getSize().h + page:supportingSize(0.022) - page:size(0.023))
 
     local statusScale = 2
     local charge = Text:new { text = type(battery) == "number" and string.format("%d%%", battery) or "—",
-        face = face(16 * statusScale), fgcolor = BLACK }
+        face = page:face(16 * statusScale), fgcolor = BLACK }
     local chargeSize = charge:getSize()
     local statusY = pixel(h * 0.061)
     local iconY = statusY + (chargeSize.h - 16 * statusScale) / 2
     local statusX = (w - 54 * statusScale - chargeSize.w) / 2
     local function statusRule(x, y, width, height)
-        rule(statusX + x * statusScale, iconY + y * statusScale,
+        page:rule(statusX + x * statusScale, iconY + y * statusScale,
             width * statusScale, height * statusScale)
     end
     -- Stepped two-pixel arcs, with a slash when the radio is off.
@@ -231,62 +231,60 @@ local function layout(ui, book, bookdata, fetchCover, isCoverExcluded)
         local fill = pixel(8 * math.min(100, math.max(0, battery)) / 100)
         statusRule(39, 13 - fill, 4, fill)
     end
-    place(charge, statusX + 54 * statusScale, statusY)
+    page:place(charge, statusX + 54 * statusScale, statusY)
+end
 
-    local margin = supportingSize(0.075)
-    local content = w - margin * 2
-    local footer = pixel(h * 0.84)
+local function drawBook(page, ui, book, bookdata, fetchCover, isCoverExcluded)
+    local h = page.dimen.h
     local middleTop = pixel(h * 0.35)
-    local middleBottom = pixel(h * 0.81) - supportingSize(0.055)
+    local middleBottom = pixel(h * 0.81) - page:supportingSize(0.055)
     local middleHeight = middleBottom - middleTop
-    local coverWidth = size(0.384)
-    local gap = supportingSize(0.05)
+    local coverWidth = page:size(0.384)
+    local gap = page:supportingSize(0.05)
     local quote, credit = passage(book, bookdata)
     local cover
     if fetchCover and isCoverExcluded and not isCoverExcluded(ui, book) then
         cover = try(fetchCover, ui, book, ui and ui.document)
     end
-    local quoteX = margin
+    local quoteX = page.margin
     if cover then
         local scale = math.min(coverWidth / cover:getWidth(), middleHeight / cover:getHeight())
         local cw, ch = pixel(cover:getWidth() * scale), pixel(cover:getHeight() * scale)
         local cy = middleTop + (middleHeight - ch) / 2
-        local cx = margin + (coverWidth - cw) / 2
-        local stroke = supportingSize(0.0025)
-        rule(cx - stroke, cy - stroke, cw + 2 * stroke, ch + 2 * stroke)
-        place(Image:new { image = cover, image_disposable = false, width = cw, height = ch }, cx, cy)
-        quoteX = margin + coverWidth + gap
+        local cx = page.margin + (coverWidth - cw) / 2
+        local stroke = page:supportingSize(0.0025)
+        page:rule(cx - stroke, cy - stroke, cw + 2 * stroke, ch + 2 * stroke)
+        page:place(Image:new { image = cover, image_disposable = false, width = cw, height = ch }, cx, cy)
+        quoteX = page.margin + coverWidth + gap
     end
-    local quoteWidth = w - margin - quoteX
-    local attribution = Text:new { text = credit, face = face(18),
-        fgcolor = BLACK, max_width = quoteWidth }
-    local attributionHeight = attribution:getSize().h + supportingSize(0.013)
-    local excerpt = TextBox:new { text = quote, face = face(30, true),
+    local quoteWidth = page.dimen.w - page.margin - quoteX
+    local attribution = page:text(credit, 18, quoteWidth)
+    local attributionGap = page:supportingSize(0.013)
+    local attributionHeight = attribution:getSize().h + attributionGap
+    local excerpt = TextBox:new { text = quote, face = page:face(30, true),
         width = quoteWidth, fgcolor = BLACK, alignment = "left" }
     local excerptHeight = excerpt:getSize().h
-    local quoteY = middleTop + math.max(0, (middleHeight - excerptHeight - attributionHeight) / 2 - size(0.018))
-    place(excerpt, quoteX, quoteY)
-    place(attribution, quoteX, quoteY + excerptHeight + supportingSize(0.013))
+    local quoteY = middleTop + math.max(0, (middleHeight - excerptHeight - attributionHeight) / 2 - page:size(0.018))
+    page:place(excerpt, quoteX, quoteY)
+    page:place(attribution, quoteX, quoteY + excerptHeight + attributionGap)
+end
 
+local function drawFooter(page, now, ui, book)
+    local h = page.dimen.h
+    local dot = math.max(3, page:size(0.0045))
     local today, month, finished, target = readStats(now)
+    local margin = page.margin
+    local content = page.dimen.w - margin * 2
     local col = content / 3
-    local stroke = math.max(2, size(0.0028))
-    local ruleHeight = supportingSize(0.0025)
-    rule(margin, footer, content, ruleHeight)
-    local function compactDuration(seconds)
-        if type(seconds) ~= "number" then return "—" end
-        local minutes = math.floor(math.max(0, seconds) / 60)
-        local hours = math.floor(minutes / 60)
-        if hours == 0 then return minutes .. "m" end
-        if minutes % 60 == 0 then return hours .. "h" end
-        return string.format("%dh%02dm", hours, minutes % 60)
-    end
-
-    local footerFont = 0.042
-    local todayLabel = label(compactDuration(today), footerFont, col - dot * 9)
-    local monthLabel = label(compactDuration(month), footerFont, col - dot * 9)
+    local footer = pixel(h * 0.84)
+    local stroke = math.max(2, page:size(0.0028))
+    local ruleHeight = page:supportingSize(0.0025)
+    page:rule(margin, footer, content, ruleHeight)
+    local footerFont = page:supportingSize(0.042)
+    local todayLabel = page:text(formatDuration(today, true), footerFont, col - dot * 9)
+    local monthLabel = page:text(formatDuration(month, true), footerFont, col - dot * 9)
     local rowHeight = math.max(todayLabel:getSize().h, dot * 7)
-    local step = rowHeight + supportingSize(0.016)
+    local step = rowHeight + page:supportingSize(0.016)
     local footerHeight = rowHeight + step
     local ruleBottom = footer + ruleHeight
     local firstRow = ruleBottom + pixel((h - ruleBottom - footerHeight) / 2)
@@ -295,27 +293,35 @@ local function layout(ui, book, bookdata, fetchCover, isCoverExcluded)
     local activityX = margin + col * 1.5 - activityWidth / 2
     local function activity(item, textBaseline, pattern)
         local y = textBaseline - item:getBaseline()
-        icon(pattern, activityX, y + (item:getSize().h - dot * 7) / 2)
-        place(item, activityX + dot * 9, y)
+        local iconY = y + (item:getSize().h - dot * 7) / 2
+        for iy, line in ipairs(pattern) do
+            for ix = 1, #line do
+                if line:sub(ix, ix) == "#" then
+                    page:rule(activityX + (ix - 1) * dot, iconY + (iy - 1) * dot, dot, dot)
+                end
+            end
+        end
+        page:place(item, activityX + dot * 9, y)
     end
     activity(todayLabel, baseline, { "#######", ".#...#.", "..#.#..", "...#...",
         "..###..", ".#...#.", "#######" })
     activity(monthLabel, baseline + step, { ".#...#.", "#######", "#.....#", "#######",
         "#.#.#.#", "#.....#", "#######" })
 
+    local barWidth = pixel(col * 0.72 * SUPPORTING_SCALE)
+    local barHeight = page:size(0.014)
+    local barY = firstRow + step + (rowHeight - barHeight) / 2
     local function trackedStat(value, x, fraction)
-        local item = label(value, footerFont, col)
-        center(item, x, baseline - item:getBaseline())
+        local item = page:text(value, footerFont, col)
+        page:center(item, x, baseline - item:getBaseline())
         if fraction == nil then return end
-        local width, height = pixel(col * 0.72 * SUPPORTING_SCALE), size(0.014)
-        local barX = x - width / 2
-        local y = firstRow + step + (rowHeight - height) / 2
-        rule(barX, y, width, stroke)
-        rule(barX, y + height - stroke, width, stroke)
-        rule(barX, y, stroke, height)
-        rule(barX + width - stroke, y, stroke, height)
-        local fill = (width - 2 * stroke) * math.min(1, math.max(0, fraction))
-        rule(barX + stroke, y + stroke, fill, height - 2 * stroke)
+        local barX = x - barWidth / 2
+        page:rule(barX, barY, barWidth, stroke)
+        page:rule(barX, barY + barHeight - stroke, barWidth, stroke)
+        page:rule(barX, barY, stroke, barHeight)
+        page:rule(barX + barWidth - stroke, barY, stroke, barHeight)
+        local fill = (barWidth - 2 * stroke) * math.min(1, math.max(0, fraction))
+        page:rule(barX + stroke, barY + stroke, fill, barHeight - 2 * stroke)
     end
     local bookProgress = book.page and book.doc_pages and book.doc_pages > 0 and book.page / book.doc_pages
     trackedStat(bookTime(ui, book), margin + col / 2, bookProgress or nil)
@@ -327,6 +333,26 @@ local function layout(ui, book, bookdata, fetchCover, isCoverExcluded)
         goalProgress = finished / target
     end
     trackedStat(goalText, margin + col * 2.5, goalProgress)
+end
+
+local function layout(ui, book, bookdata, fetchCover, isCoverExcluded)
+    local w, h = Screen:getWidth(), Screen:getHeight()
+    local regular, italic = findBaskerville()
+    local page = Page:new {
+        dimen = Geom:new { w = w, h = h },
+        shortSide = math.min(w, h),
+        regular = regular,
+        italic = italic,
+        fontScale = Screen:scaleBySize(600) / 600,
+        positions = {},
+        rules = {},
+    }
+    page.margin = page:supportingSize(0.075)
+
+    local now = os.time()
+    drawHeader(page, now)
+    drawBook(page, ui, book, bookdata, fetchCover, isCoverExcluded)
+    drawFooter(page, now, ui, book)
     return page
 end
 
