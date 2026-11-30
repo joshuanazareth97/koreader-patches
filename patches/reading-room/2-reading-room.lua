@@ -257,7 +257,7 @@ local function layout(ui, book, bookdata, fetchCover, isCoverExcluded)
         place(Image:new { image = cover, image_disposable = false, width = cw, height = ch }, cx, cy)
         quoteX = margin + coverWidth + gap
     end
-    local quoteWidth = math.min(320, w - margin - quoteX)
+    local quoteWidth = w - margin - quoteX
     local attribution = Text:new { text = credit, face = face(18),
         fgcolor = BLACK, max_width = quoteWidth }
     local attributionHeight = attribution:getSize().h + supportingSize(0.013)
