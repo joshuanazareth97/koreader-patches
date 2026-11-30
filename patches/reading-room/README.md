@@ -6,7 +6,7 @@ The footer shows estimated time left in the current book, minutes read today, ho
 
 ## Font
 
-The patch uses Bookerly if KOReader can see it, including the Kindle’s built-in copy. If it is missing, add your Bookerly Regular and Italic font files to the `fonts` folder on the Kindle’s USB drive and restart KOReader. The patch falls back to Noto Serif when Bookerly is unavailable.
+The patch uses Baskerville Regular and Italic when KOReader can see them. You can also use the free Baskerville revival Baskervville. Download its [Regular](https://github.com/google/fonts/blob/main/ofl/baskervville/Baskervville%5Bwght%5D.ttf) and [Italic](https://github.com/google/fonts/blob/main/ofl/baskervville/Baskervville-Italic%5Bwght%5D.ttf) font files, copy them into the `fonts` folder on the Kindle’s USB drive, and restart KOReader. The patch uses Noto Serif for any missing styles.
 
 ## Install
 

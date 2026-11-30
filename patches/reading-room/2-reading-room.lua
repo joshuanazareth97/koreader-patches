@@ -21,21 +21,25 @@ local SERIF = "NotoSerif-Regular.ttf"
 local ITALIC = "NotoSerif-Italic.ttf"
 local SUPPORTING_SCALE = 0.8
 
-local function findBookerly()
-    local regular, italic
+local function findBaskerville()
+    local regular, italic, baskervvilleRegular, baskervvilleItalic
     for _, path in ipairs(FontList:getFontList()) do
         local filename = (path:match("[^/]+$") or path):lower()
         local stem = filename:match("^(.*)%.ttf$") or filename:match("^(.*)%.otf$")
         if stem then
-            stem = stem:gsub("[%s_-]", "")
-            if stem == "bookerly" or stem == "bookerlyregular" then
+            stem = stem:gsub("%[.*%]$", ""):gsub("[%s_-]", "")
+            if stem == "baskerville" or stem == "baskervilleregular" then
                 regular = regular or path
-            elseif stem == "bookerlyitalic" then
+            elseif stem == "baskervilleitalic" then
                 italic = italic or path
+            elseif stem == "baskervville" or stem == "baskervvilleregular" then
+                baskervvilleRegular = baskervvilleRegular or path
+            elseif stem == "baskervvilleitalic" then
+                baskervvilleItalic = baskervvilleItalic or path
             end
         end
     end
-    return regular, italic
+    return regular or baskervvilleRegular, italic or baskervvilleItalic
 end
 local insights, goalSettings
 local installed = setmetatable({}, { __mode = "k" })
@@ -51,7 +55,8 @@ userpatch.registerPatchPluginFunc("readinginsights", function(plugin)
     local popup = view and view.Popup
     local sleep = upvalue(plugin._menuDeps, "SleepScreen")
     insights = sleep and upvalue(sleep.show, "InsightsData")
-    goalSettings = popup and upvalue(popup.editReadingGoal, "VS")
+    goalSettings = upvalue(plugin._menuDeps, "ViewSettings")
+        or (popup and upvalue(popup.editReadingGoal, "VS"))
     if not insights or not goalSettings then
         logger.warn("[Reading Room] Reading Insights internals changed")
     end
@@ -136,13 +141,13 @@ local function layout(ui, book, bookdata, fetchCover, isCoverExcluded)
     local short = math.min(w, h)
     local function size(r) return math.max(1, math.floor(r * short + 0.5)) end
     local function supportingSize(r) return size(r * SUPPORTING_SCALE) end
-    local regular, italic = findBookerly()
+    local regular, italic = findBaskerville()
     -- Layout sizes are already in screen pixels. Font:getFace applies KOReader's
     -- screen scaling internally, so convert back to its input units.
     local fontScale = Screen:scaleBySize(600) / 600
     local function face(pixels, isItalic)
         local fontSize = math.max(1, (pixels - 0.5) / fontScale)
-        local preferred = isItalic and italic or regular
+        local preferred = isItalic and italic or not isItalic and regular
         return (preferred and Font:getFace(preferred, fontSize))
             or Font:getFace(isItalic and ITALIC or SERIF, fontSize)
     end
@@ -168,7 +173,7 @@ local function layout(ui, book, bookdata, fetchCover, isCoverExcluded)
     end
 
     -- Draw the small status and footer icons as solid pixels so they survive e-ink.
-    local dot = supportingSize(0.003)
+    local dot = math.max(3, size(0.0045))
     local function icon(pattern, x, y)
         for iy, line in ipairs(pattern) do
             for ix = 1, #line do
@@ -188,13 +193,13 @@ local function layout(ui, book, bookdata, fetchCover, isCoverExcluded)
     local top = pixel(h * 0.095)
     center(clock, w / 2, top)
     local date = label("— " .. os.date("%a, %d %b", now) .. " —", 0.029)
-    center(date, w / 2, top + clock:getSize().h + supportingSize(0.022))
+    center(date, w / 2, top + clock:getSize().h + supportingSize(0.022) - size(0.023))
 
     local statusScale = 2
     local charge = Text:new { text = type(battery) == "number" and string.format("%d%%", battery) or "—",
         face = face(16 * statusScale), fgcolor = BLACK }
     local chargeSize = charge:getSize()
-    local statusY = pixel(h * 0.052)
+    local statusY = pixel(h * 0.061)
     local iconY = statusY + (chargeSize.h - 16 * statusScale) / 2
     local statusX = (w - 54 * statusScale - chargeSize.w) / 2
     local function statusRule(x, y, width, height)
@@ -230,9 +235,9 @@ local function layout(ui, book, bookdata, fetchCover, isCoverExcluded)
 
     local margin = supportingSize(0.075)
     local content = w - margin * 2
-    local footer = pixel(h * 0.81)
+    local footer = pixel(h * 0.84)
     local middleTop = pixel(h * 0.35)
-    local middleBottom = footer - supportingSize(0.055)
+    local middleBottom = pixel(h * 0.81) - supportingSize(0.055)
     local middleHeight = middleBottom - middleTop
     local coverWidth = size(0.384)
     local gap = supportingSize(0.05)
@@ -256,19 +261,18 @@ local function layout(ui, book, bookdata, fetchCover, isCoverExcluded)
     local attribution = Text:new { text = credit, face = face(18),
         fgcolor = BLACK, max_width = quoteWidth }
     local attributionHeight = attribution:getSize().h + supportingSize(0.013)
-    local excerpt = TextBox:new { text = quote, face = face(24, true),
+    local excerpt = TextBox:new { text = quote, face = face(30, true),
         width = quoteWidth, fgcolor = BLACK, alignment = "left" }
     local excerptHeight = excerpt:getSize().h
-    local quoteY = middleTop + math.max(0, (middleHeight - excerptHeight - attributionHeight) / 2)
+    local quoteY = middleTop + math.max(0, (middleHeight - excerptHeight - attributionHeight) / 2 - size(0.018))
     place(excerpt, quoteX, quoteY)
     place(attribution, quoteX, quoteY + excerptHeight + supportingSize(0.013))
 
     local today, month, finished, target = readStats(now)
     local col = content / 3
-    local stroke = supportingSize(0.0025)
-    local row = footer + supportingSize(0.027)
-    local step = supportingSize(0.046)
-    rule(margin, footer, content, stroke)
+    local stroke = math.max(2, size(0.0028))
+    local ruleHeight = supportingSize(0.0025)
+    rule(margin, footer, content, ruleHeight)
     local function compactDuration(seconds)
         if type(seconds) ~= "number" then return "—" end
         local minutes = math.floor(math.max(0, seconds) / 60)
@@ -278,36 +282,50 @@ local function layout(ui, book, bookdata, fetchCover, isCoverExcluded)
         return string.format("%dh%02dm", hours, minutes % 60)
     end
 
-    local todayLabel = label(compactDuration(today), 0.028, col - dot * 9)
-    local monthLabel = label(compactDuration(month), 0.028, col - dot * 9)
+    local footerFont = 0.042
+    local todayLabel = label(compactDuration(today), footerFont, col - dot * 9)
+    local monthLabel = label(compactDuration(month), footerFont, col - dot * 9)
+    local rowHeight = math.max(todayLabel:getSize().h, dot * 7)
+    local step = rowHeight + supportingSize(0.016)
+    local footerHeight = rowHeight + step
+    local ruleBottom = footer + ruleHeight
+    local firstRow = ruleBottom + pixel((h - ruleBottom - footerHeight) / 2)
+    local baseline = firstRow + (rowHeight - todayLabel:getSize().h) / 2 + todayLabel:getBaseline()
     local activityWidth = dot * 9 + math.max(todayLabel:getSize().w, monthLabel:getSize().w)
     local activityX = margin + col * 1.5 - activityWidth / 2
-    local function activity(item, y, pattern)
+    local function activity(item, textBaseline, pattern)
+        local y = textBaseline - item:getBaseline()
         icon(pattern, activityX, y + (item:getSize().h - dot * 7) / 2)
         place(item, activityX + dot * 9, y)
     end
-    activity(todayLabel, row, { "#######", ".#...#.", "..#.#..", "...#...",
+    activity(todayLabel, baseline, { "#######", ".#...#.", "..#.#..", "...#...",
         "..###..", ".#...#.", "#######" })
-    activity(monthLabel, row + step, { ".#...#.", "#######", "#.....#", "#######",
+    activity(monthLabel, baseline + step, { ".#...#.", "#######", "#.....#", "#######",
         "#.#.#.#", "#.....#", "#######" })
 
     local function trackedStat(value, x, fraction)
-        center(label(value, 0.031, col), x, row)
-        local width, height = pixel(col * 0.72 * SUPPORTING_SCALE), supportingSize(0.013)
-        local barX, y = x - width / 2, row + step + supportingSize(0.006)
+        local item = label(value, footerFont, col)
+        center(item, x, baseline - item:getBaseline())
+        if fraction == nil then return end
+        local width, height = pixel(col * 0.72 * SUPPORTING_SCALE), size(0.014)
+        local barX = x - width / 2
+        local y = firstRow + step + (rowHeight - height) / 2
         rule(barX, y, width, stroke)
         rule(barX, y + height - stroke, width, stroke)
         rule(barX, y, stroke, height)
         rule(barX + width - stroke, y, stroke, height)
-        if fraction then
-            local fill = (width - 2 * stroke) * math.min(1, math.max(0, fraction))
-            rule(barX + stroke, y + stroke, fill, height - 2 * stroke)
-        end
+        local fill = (width - 2 * stroke) * math.min(1, math.max(0, fraction))
+        rule(barX + stroke, y + stroke, fill, height - 2 * stroke)
     end
     local bookProgress = book.page and book.doc_pages and book.doc_pages > 0 and book.page / book.doc_pages
-    trackedStat(bookTime(ui, book), margin + col / 2, bookProgress)
-    local goalText = finished and target and string.format("%d / %d books", finished, target) or "— books"
-    local goalProgress = finished and target and target > 0 and finished / target
+    trackedStat(bookTime(ui, book), margin + col / 2, bookProgress or nil)
+    local goalText, goalProgress = "Goal unavailable", nil
+    if target and target <= 0 then
+        goalText = "No goal set"
+    elseif target and finished then
+        goalText = string.format("%d / %d books", finished, target)
+        goalProgress = finished / target
+    end
     trackedStat(goalText, margin + col * 2.5, goalProgress)
     return page
 end
