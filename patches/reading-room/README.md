@@ -8,6 +8,17 @@ The footer shows estimated time left in the current book, minutes read today, ho
 
 The patch uses Baskerville Regular and Italic when KOReader can see them. You can also use the free Baskerville revival Baskervville. Download its [Regular](https://github.com/google/fonts/blob/main/ofl/baskervville/Baskervville%5Bwght%5D.ttf) and [Italic](https://github.com/google/fonts/blob/main/ofl/baskervville/Baskervville-Italic%5Bwght%5D.ttf) font files, copy them into the `fonts` folder on the Kindle’s USB drive, and restart KOReader. The patch uses Noto Serif for any missing styles.
 
+## Typography
+
+When Customisable Sleep Screen is enabled, open **Settings → Screen → Customisable sleep screen → Reading Room typography**. Tap the slider or use the arrows, then select **OK**. The size takes effect the next time the sleep screen is drawn.
+
+- **Quote size** also sets the author attribution, at 60% of the quote size.
+- **Footer size** applies to the text in all three columns.
+- **Clock size** also sets the date, at 14% of the clock size.
+- **System status size** scales the Wi-Fi icon, battery icon, and battery percentage.
+
+The values are saved in KOReader’s settings and persist across patch updates.
+
 ## Install
 
 1. Enable [Customisable Sleep Screen](https://github.com/pxlflux/customisablesleepscreen.koplugin) and [Reading Insights](https://github.com/peterboda236/readinginsights.koplugin). The patch targets versions 2.5.0 and 9.3.1, respectively.
