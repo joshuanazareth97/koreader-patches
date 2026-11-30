@@ -20,6 +20,16 @@ local BLACK, WHITE = Blitbuffer.COLOR_BLACK, Blitbuffer.COLOR_WHITE
 local SERIF = "NotoSerif-Regular.ttf"
 local ITALIC = "NotoSerif-Italic.ttf"
 local SUPPORTING_SCALE = 0.8
+local TYPE_SETTINGS = {
+    { name = "Quote size", key = "quote", default = 30, min = 18, max = 46,
+        help = "The author is 60% of the quote size." },
+    { name = "Footer size", key = "footer", ratio = 0.042 * SUPPORTING_SCALE, min = 18, max = 50,
+        help = "Applies to all three footer columns." },
+    { name = "Clock size", key = "clock", ratio = 0.167, min = 70, max = 220,
+        help = "The date is 14% of the clock size." },
+    { name = "System status size", key = "status", default = 32, min = 16, max = 44,
+        help = "Scales the Wi-Fi icon, battery icon, and battery percentage." },
+}
 
 local function findBaskerville()
     local regular, italic, baskervvilleRegular, baskervvilleItalic
@@ -43,6 +53,7 @@ local function findBaskerville()
 end
 local insights, goalSettings
 local installed = setmetatable({}, { __mode = "k" })
+local menuInstalled = setmetatable({}, { __mode = "k" })
 
 local function upvalue(fn, name)
     if type(fn) == "function" then
@@ -67,6 +78,102 @@ local function try(fn, ...)
     local ok, value = pcall(fn, ...)
     if ok then return value end
     logger.warn("[Reading Room]", value)
+end
+
+local function fontSizeDefault(setting)
+    return setting.default or math.floor(math.min(Screen:getWidth(), Screen:getHeight()) * setting.ratio + 0.5)
+end
+
+local function fontSize(setting)
+    local value = tonumber(G_reader_settings:readSetting("reading_room_" .. setting.key .. "_size"))
+    local default = fontSizeDefault(setting)
+    if not value then return default end
+    return math.min(math.max(setting.max, default), math.max(math.min(setting.min, default), math.floor(value + 0.5)))
+end
+
+local function showFontSizeDialog(setting, touchmenu)
+    local UIManager = require("ui/uimanager")
+    local SpinWidget = require("ui/widget/spinwidget")
+    local ProgressWidget = require("ui/widget/progresswidget")
+    local default = fontSizeDefault(setting)
+    local minimum, maximum = math.min(setting.min, default), math.max(setting.max, default)
+    local range = maximum - minimum
+    local spin = SpinWidget:new {
+        title_text = setting.name,
+        info_text = "Tap the bar or use the arrows. " .. setting.help,
+        value = fontSize(setting),
+        value_min = minimum,
+        value_max = maximum,
+        value_step = 1,
+        value_hold_step = 4,
+        default_value = default,
+        unit = "px",
+        callback = function(dialog)
+            G_reader_settings:saveSetting("reading_room_" .. setting.key .. "_size", dialog.value)
+            G_reader_settings:flush()
+            if touchmenu then touchmenu:updateItems() end
+        end,
+    }
+    local slider = ProgressWidget:new {
+        width = spin:getAddedWidgetAvailableWidth(),
+        height = Screen:scaleBySize(22),
+        margin_h = 0,
+        percentage = (spin.value - minimum) / range,
+    }
+    spin:addWidget(slider)
+
+    -- Keep the bar and the stock number picker in sync, including reset.
+    function spin:update(value, index)
+        slider:setPercentage(((value or self.value) - minimum) / range)
+        return SpinWidget.update(self, value, index)
+    end
+
+    function spin:onTapClose(arg, gesture)
+        local pos = gesture.pos
+        if slider.dimen and pos:intersectWith(slider.dimen) then
+            local fraction = slider:getPercentageFromPosition(pos)
+            if fraction then
+                self:update(minimum + math.floor(fraction * range + 0.5))
+                return true
+            end
+        end
+        return SpinWidget.onTapClose(self, arg, gesture)
+    end
+
+    UIManager:show(spin)
+end
+
+local function addTypographyMenu(plugin)
+    if menuInstalled[plugin] or type(plugin.addToMainMenu) ~= "function" then return end
+    local addToMainMenu = plugin.addToMainMenu
+    function plugin:addToMainMenu(menuItems)
+        addToMainMenu(self, menuItems)
+        local menu = menuItems.customisable_sleep_screen
+        if not menu or type(menu.sub_item_table_func) ~= "function" then return end
+        local stockItems = menu.sub_item_table_func
+        menu.sub_item_table_func = function()
+            local items = stockItems()
+            local typography = {}
+            for _, setting in ipairs(TYPE_SETTINGS) do
+                typography[#typography + 1] = {
+                    text_func = function()
+                        return string.format("%s: %d px", setting.name, fontSize(setting))
+                    end,
+                    keep_menu_open = true,
+                    callback = function(touchmenu)
+                        showFontSizeDialog(setting, touchmenu)
+                    end,
+                }
+            end
+            table.insert(items, 2, {
+                text = "Reading Room typography",
+                enabled_func = menu.checked_func,
+                sub_item_table = typography,
+            })
+            return items
+        end
+    end
+    menuInstalled[plugin] = true
 end
 
 local function duration(seconds)
@@ -163,9 +270,8 @@ local function layout(ui, book, bookdata, fetchCover, isCoverExcluded)
             page.rules[#page.rules + 1] = { pixel(x), pixel(y), width, height }
         end
     end
-    local function label(value, em, maxWidth, hero)
-        local fontSize = hero and size(em) or supportingSize(em)
-        return Text:new { text = value, face = face(fontSize),
+    local function label(value, pixels, maxWidth)
+        return Text:new { text = value, face = face(pixels),
             fgcolor = BLACK, max_width = maxWidth }
     end
     local function center(widget, cx, y)
@@ -184,20 +290,24 @@ local function layout(ui, book, bookdata, fetchCover, isCoverExcluded)
         end
     end
 
+    local sizes = {}
+    for _, setting in ipairs(TYPE_SETTINGS) do
+        sizes[setting.key] = fontSize(setting)
+    end
     local now = os.time()
     local network = try(Network.isWifiOn, Network)
     local connected = network and try(Network.isConnected, Network)
     local power = require("device"):getPowerDevice()
     local battery = power and try(power.getCapacity, power)
-    local clock = label(os.date("%H:%M", now), 0.167, nil, true)
+    local clock = label(os.date("%H:%M", now), sizes.clock)
     local top = pixel(h * 0.095)
     center(clock, w / 2, top)
-    local date = label("— " .. os.date("%a, %d %b", now) .. " —", 0.029)
+    local date = label("— " .. os.date("%a, %d %b", now) .. " —", pixel(sizes.clock * 0.14))
     center(date, w / 2, top + clock:getSize().h + supportingSize(0.022) - size(0.023))
 
-    local statusScale = 2
+    local statusScale = sizes.status / 16
     local charge = Text:new { text = type(battery) == "number" and string.format("%d%%", battery) or "—",
-        face = face(16 * statusScale), fgcolor = BLACK }
+        face = face(sizes.status), fgcolor = BLACK }
     local chargeSize = charge:getSize()
     local statusY = pixel(h * 0.061)
     local iconY = statusY + (chargeSize.h - 16 * statusScale) / 2
@@ -258,10 +368,10 @@ local function layout(ui, book, bookdata, fetchCover, isCoverExcluded)
         quoteX = margin + coverWidth + gap
     end
     local quoteWidth = w - margin - quoteX
-    local attribution = Text:new { text = credit, face = face(18),
+    local attribution = Text:new { text = credit, face = face(pixel(sizes.quote * 0.6)),
         fgcolor = BLACK, max_width = quoteWidth }
     local attributionHeight = attribution:getSize().h + supportingSize(0.013)
-    local excerpt = TextBox:new { text = quote, face = face(30, true),
+    local excerpt = TextBox:new { text = quote, face = face(sizes.quote, true),
         width = quoteWidth, fgcolor = BLACK, alignment = "left" }
     local excerptHeight = excerpt:getSize().h
     local quoteY = middleTop + math.max(0, (middleHeight - excerptHeight - attributionHeight) / 2 - size(0.018))
@@ -282,7 +392,7 @@ local function layout(ui, book, bookdata, fetchCover, isCoverExcluded)
         return string.format("%dh%02dm", hours, minutes % 60)
     end
 
-    local footerFont = 0.042
+    local footerFont = sizes.footer
     local todayLabel = label(compactDuration(today), footerFont, col - dot * 9)
     local monthLabel = label(compactDuration(month), footerFont, col - dot * 9)
     local rowHeight = math.max(todayLabel:getSize().h, dot * 7)
@@ -333,7 +443,7 @@ end
 userpatch.registerPatchPluginFunc("customisablesleepscreen", function(plugin)
     local getInfobox = upvalue(plugin._installScreensaverHook, "getInfobox")
     local infobox = try(getInfobox)
-    if not infobox or installed[infobox] then return end
+    if not infobox then return end
     local stock = infobox.buildInfoBox
     local bookdata = package.loaded.css_infobox_bookdata
     local sections = package.loaded.css_infobox_sections
@@ -342,6 +452,8 @@ userpatch.registerPatchPluginFunc("customisablesleepscreen", function(plugin)
         logger.warn("[Reading Room] Customisable Sleep Screen internals changed")
         return
     end
+    addTypographyMenu(plugin)
+    if installed[infobox] then return end
     local fetchCover = upvalue(sections.buildBookSection, "fetchCoverBB")
     infobox.buildInfoBox = function(ui, state, book)
         if book then
