@@ -173,7 +173,7 @@ local function layout(ui, book, bookdata, fetchCover, isCoverExcluded)
     end
 
     -- Draw the small status and footer icons as solid pixels so they survive e-ink.
-    local dot = math.max(3, size(0.0037))
+    local dot = math.max(3, size(0.0045))
     local function icon(pattern, x, y)
         for iy, line in ipairs(pattern) do
             for ix = 1, #line do
@@ -261,7 +261,7 @@ local function layout(ui, book, bookdata, fetchCover, isCoverExcluded)
     local attribution = Text:new { text = credit, face = face(18),
         fgcolor = BLACK, max_width = quoteWidth }
     local attributionHeight = attribution:getSize().h + supportingSize(0.013)
-    local excerpt = TextBox:new { text = quote, face = face(24, true),
+    local excerpt = TextBox:new { text = quote, face = face(30, true),
         width = quoteWidth, fgcolor = BLACK, alignment = "left" }
     local excerptHeight = excerpt:getSize().h
     local quoteY = middleTop + math.max(0, (middleHeight - excerptHeight - attributionHeight) / 2 - size(0.018))
@@ -271,9 +271,8 @@ local function layout(ui, book, bookdata, fetchCover, isCoverExcluded)
     local today, month, finished, target = readStats(now)
     local col = content / 3
     local stroke = math.max(2, size(0.0028))
-    local baseline = footer + size(0.050)
-    local step = size(0.041)
-    rule(margin, footer, content, supportingSize(0.0025))
+    local ruleHeight = supportingSize(0.0025)
+    rule(margin, footer, content, ruleHeight)
     local function compactDuration(seconds)
         if type(seconds) ~= "number" then return "—" end
         local minutes = math.floor(math.max(0, seconds) / 60)
@@ -283,8 +282,15 @@ local function layout(ui, book, bookdata, fetchCover, isCoverExcluded)
         return string.format("%dh%02dm", hours, minutes % 60)
     end
 
-    local todayLabel = label(compactDuration(today), 0.032, col - dot * 9)
-    local monthLabel = label(compactDuration(month), 0.032, col - dot * 9)
+    local footerFont = 0.042
+    local todayLabel = label(compactDuration(today), footerFont, col - dot * 9)
+    local monthLabel = label(compactDuration(month), footerFont, col - dot * 9)
+    local rowHeight = math.max(todayLabel:getSize().h, dot * 7)
+    local step = rowHeight + supportingSize(0.016)
+    local footerHeight = rowHeight + step
+    local ruleBottom = footer + ruleHeight
+    local firstRow = ruleBottom + pixel((h - ruleBottom - footerHeight) / 2)
+    local baseline = firstRow + (rowHeight - todayLabel:getSize().h) / 2 + todayLabel:getBaseline()
     local activityWidth = dot * 9 + math.max(todayLabel:getSize().w, monthLabel:getSize().w)
     local activityX = margin + col * 1.5 - activityWidth / 2
     local function activity(item, textBaseline, pattern)
@@ -298,11 +304,12 @@ local function layout(ui, book, bookdata, fetchCover, isCoverExcluded)
         "#.#.#.#", "#.....#", "#######" })
 
     local function trackedStat(value, x, fraction)
-        local item = label(value, 0.035, col)
+        local item = label(value, footerFont, col)
         center(item, x, baseline - item:getBaseline())
         if fraction == nil then return end
-        local width, height = pixel(col * 0.72 * SUPPORTING_SCALE), size(0.012)
-        local barX, y = x - width / 2, baseline + size(0.020)
+        local width, height = pixel(col * 0.72 * SUPPORTING_SCALE), size(0.014)
+        local barX = x - width / 2
+        local y = firstRow + step + (rowHeight - height) / 2
         rule(barX, y, width, stroke)
         rule(barX, y + height - stroke, width, stroke)
         rule(barX, y, stroke, height)
